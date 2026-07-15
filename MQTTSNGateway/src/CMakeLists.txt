@@ -58,7 +58,19 @@ if(SSL_LIB_LOWER STREQUAL "wolfssl")
     # print message with the path of the wolfSSL library and include directory
     message(STATUS "wolfSSL library: ${WOLFSSL_LIBRARY}")
     message(STATUS "wolfSSL include directory: ${WOLFSSL_INCLUDE_DIR}")
+
+    SET(WOLFSSL_GROUPS "SecP256r1MLKEM768" CACHE STRING
+        "Colon-separated wolfSSL post-quantum key-exchange groups")
+    IF(WOLFSSL_GROUPS STREQUAL "")
+        message(FATAL_ERROR "WOLFSSL_GROUPS must select at least one post-quantum group")
+    ENDIF()
+    MESSAGE(STATUS "wolfSSL PQ groups: ${WOLFSSL_GROUPS}")
 endif()
+
+SET(SENSORNET_DIR ${OS}/${SENSORNET})
+IF(SENSORNET STREQUAL "dtls")
+    SET(SENSORNET_DIR ${SENSORNET_DIR}/${SSL_LIB})
+ENDIF()
 
 ADD_DEFINITIONS(${DEFS})
 MESSAGE(STATUS "Definitions: " ${DEFS})
@@ -92,8 +104,8 @@ ADD_LIBRARY(mqtt-sngateway_common
     MQTTSNAggregateConnectionHandler.cpp
     MQTTSNGWMessageIdTable.cpp
     MQTTSNGWAggregateTopicTable.cpp
-    ${OS}/${SENSORNET}/${SSL_LIB}/SensorNetwork.cpp
-    ${OS}/${SENSORNET}/${SSL_LIB}/SensorNetwork.h
+    ${SENSORNET_DIR}/SensorNetwork.cpp
+    ${SENSORNET_DIR}/SensorNetwork.h
     ${OS}/Timer.cpp
     ${OS}/Timer.h
     ${OS}/${SSL_LIB}/Network.cpp
@@ -101,11 +113,6 @@ ADD_LIBRARY(mqtt-sngateway_common
     ${OS}/Threading.cpp
     ${OS}/Threading.h
 )
-
-# wolfSSL
-if(SSL_LIB_LOWER STREQUAL "wolfssl")
-    target_sources(mqtt-sngateway_common PRIVATE ${OS}/${SSL_LIB}/BioMethods.cpp ${OS}/${SSL_LIB}/BioMethods.h)
-endif()
 
 # linux
 link_directories("/usr/local/lib")
@@ -116,13 +123,16 @@ if(SSL_LIB_LOWER STREQUAL "openssl")
 endif() ## TODO (wolfSSL): test on Mac
 
 if(SSL_LIB_LOWER STREQUAL "wolfssl")
+    target_compile_definitions(mqtt-sngateway_common PRIVATE
+       MQTTSN_WOLFSSL_GROUPS="${WOLFSSL_GROUPS}"
+    )
     target_include_directories(mqtt-sngateway_common
        PUBLIC
        .
        ${OS}
        ${OS}/${SSL_LIB}
        ${OS}/${SENSORNET}
-       ${OS}/${SENSORNET}/${SSL_LIB}
+       ${SENSORNET_DIR}
        ../../MQTTSNPacket/src
        ${WOLFSSL_INCLUDE_DIR}
     )
@@ -133,7 +143,7 @@ else()
        ${OS}
        ${OS}/${SSL_LIB}
        ${OS}/${SENSORNET}
-       ${OS}/${SENSORNET}/${SSL_LIB}
+       ${SENSORNET_DIR}
        ../../MQTTSNPacket/src
        /usr/local/include
        /usr/local/opt/openssl/include

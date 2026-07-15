@@ -48,15 +48,6 @@ namespace linuxAsyncClient {
 #define STAT_SSL 3
 
 /*========================================
- wolfSSL Configuration
- =======================================*/
-
-/* //TODO_wolfssl: link free parameters */
-#define IS_DTLS13 1
-#define HRR_COOKIE 1
-//#define USE_SECURE_RENEGOTIATION 1
-
-/*========================================
  Class LDtlsPort
  =======================================*/
 class LDtlsPort
@@ -74,7 +65,6 @@ public:
 	int recv(uint8_t* buf, int flags);
 	bool checkRecvBuf();
 	bool isUnicast();
-    SSL* getSSL(void);
     int sslConnect(uint32_t ipAddress, in_port_t port);
 private:
 	void close();
@@ -82,11 +72,14 @@ private:
 
     int _sockfdMcast;
     int _sockfdSsl;
-    SSL_CTX *_ctx;
-    SSL *_ssl;
+    WOLFSSL_CTX *_ctx;
+    WOLFSSL *_ssl;
+    string _serverName;
     in_port_t _gPortNo;
     in_port_t _uPortNo;
 	uint32_t _gIpAddr;
+	uint32_t _sslIpAddr;
+	in_port_t _sslPortNo;
 	uint8_t  _castStat;
 	bool   _disconReq;
 

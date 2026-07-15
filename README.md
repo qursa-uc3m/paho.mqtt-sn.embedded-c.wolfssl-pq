@@ -12,11 +12,29 @@ This implementation with some preliminary benchmarks is described in the followi
 
 ## Building and Running
 
+Build and install wolfSSL with DTLS 1.3, fragmented ClientHello, ML-KEM, and
+the OpenSSL compatibility APIs enabled:
+
+```bash
+git clone https://github.com/wolfSSL/wolfssl.git
+cmake -S wolfssl -B wolfssl/build \
+  -DWOLFSSL_DTLS=yes \
+  -DWOLFSSL_DTLS13=yes \
+  -DWOLFSSL_DTLS_CH_FRAG=yes \
+  -DWOLFSSL_DTLS_MTU=yes \
+  -DWOLFSSL_MLKEM=yes \
+  -DWOLFSSL_PQC_HYBRIDS=yes \
+  -DWOLFSSL_OPENSSLEXTRA=yes \
+  -DWOLFSSL_OPENSSLALL=yes
+cmake --build wolfssl/build
+sudo cmake --install wolfssl/build
+```
+
 You can build the Gateway with wolfSSL DTLS support with the following command:
 
 ```bash
 git clone https://github.com/qursa-uc3m/paho.mqtt-sn.embedded-c.wolfssl-pq
-cd ./paho.mqtt-sn.embedded-c/MQTTSNGateway/
+cd ./paho.mqtt-sn.embedded-c.wolfssl-pq/MQTTSNGateway/
 ./build.sh dtls -DDEBUG -DDEBUG_NW wolfssl
 ```
 
@@ -44,6 +62,8 @@ Run the gateway (from the `MQTTSNGateway` folder):
 Then go to the `MQTTSNGateway/GatewayTester` folder and run, for example, the subscriber:
 
 ```bash
+export MQTTSN_DTLS_CA_FILE=/path/to/ca-cert.pem
+export MQTTSN_DTLS_SERVER_NAME=gateway.example.com
 ./Build/MQTT-SNSub
 ```
 
@@ -52,6 +72,11 @@ Or the publisher:
 ```bash
 ./Build/MQTT-SNPub
 ```
+
+The tester fails closed when either trust setting is missing or when certificate
+or hostname verification fails. The default key-exchange group is the hybrid
+`SecP256r1MLKEM768`; it can be changed with the CMake/Make variable
+`WOLFSSL_GROUPS`.
 
 ### Testing the Gateway with wolfMQTT clients
 

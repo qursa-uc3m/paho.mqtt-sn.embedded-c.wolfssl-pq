@@ -17,7 +17,8 @@ SRCQOS := ClientPubQoS-1
 SUBDIR := src
 
 SSL_LIB ?= openssl
-
+WOLFSSL_PREFIX ?= /usr/local
+WOLFSSL_GROUPS ?= SecP256r1MLKEM768
 
 CPPSRCS :=  \
 $(SUBDIR)/LGwProxy.cpp \
@@ -37,11 +38,6 @@ $(SUBDIR)/LScreen.cpp \
 $(SUBDIR)/Payload.cpp \
 $(SUBDIR)/Util.cpp \
 
-# Adding BioMethods.cpp for wolfSSL
-ifeq ($(SSL_LIB), wolfssl)
-CPPSRCS += $(SUBDIR)/$(SSL_LIB)/BioMethods.cpp
-endif
-
 CXX := g++ 
 CPPFLAGS += 
 
@@ -50,7 +46,7 @@ INCLUDES += -I$(SUBDIR)
 INCLUDES += -I$(SUBDIR)/$(SSL_LIB)
 
 ifeq ($(SSL_LIB), wolfssl)
-INCLUDES += -I/usr/local/include/wolfssl
+INCLUDES += -I$(WOLFSSL_PREFIX)/include
 else
 INCLUDES += -I/usr/local/opt/openssl/include
 endif
@@ -59,13 +55,15 @@ DEF1 :=
 DEF2 :=
 DEFS := -D$(SN) $(DEF1) $(DEF2)
 ifeq ($(SSL_LIB), wolfssl)
-LIBS += -L/usr/local/lib -lwolfssl -pthread
+DEFS += -DMQTTSN_WOLFSSL_GROUPS=\"$(WOLFSSL_GROUPS)\"
+LIBS += -L$(WOLFSSL_PREFIX)/lib -pthread
+LDADD := -lwolfssl $(LDADDBLT)
 else
 LIBS += -L/usr/local/lib -L/usr/local/opt/openssl/lib -pthread
+LDADD := -lssl -lcrypto $(LDADDBLT)
 endif
 LDFLAGS := 
 CXXFLAGS := -Wall -O3 -std=c++11
-LDADD := -lssl -lcrypto $(LDADDBLT)
 OUTDIR := Build
 
 PROG := $(OUTDIR)/$(PROGTEST)

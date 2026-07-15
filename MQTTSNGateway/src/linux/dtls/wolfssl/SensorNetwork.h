@@ -84,12 +84,6 @@ private:
 #define POLL_MCAST  1
 #define POLL_SSL    2
 
-typedef struct
-{
-    int af;
-    WOLFSSL *ssl;
-} afSSL_t;
-
 class Connections
 {
 public:
@@ -98,12 +92,12 @@ public:
     void initialize(int maxClient);
     void close(int index);
     int poll(int timeout);
-    int addClientSock(int sock);
     int addClientSSL(WOLFSSL *ssl, int sock);
     void setSockMulticast(int sock);
     void setSockUnicast(int sock);
     int getNumOfConnections(void);
     int getNumOfClients(void);
+    bool hasClient(SensorNetAddress *client);
     WOLFSSL* getClientSSL(int index);
     int getEventClient(int index);
     int getSockClient(int index);
@@ -111,8 +105,6 @@ public:
     int getSockUnicast(void);
     int getEventMulticast(void);
     int getEventUnicast(void);
-    int getEventListen(void);
-    void closeSSL(int index);
     void print(void);
 private:
     pollfd *_pollfds;

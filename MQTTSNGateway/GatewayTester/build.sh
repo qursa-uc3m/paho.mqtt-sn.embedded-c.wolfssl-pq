@@ -21,6 +21,10 @@ elif [ $1 == "rfcomm" ] ; then
 elif [ $1 == "dtls" ] ; then
     make SN=DTLS SSL_LIB="$SSL_LIB" $DEF1 $DEF2
 elif [ $1 == "dtls6" ] ; then
+    if [ "$SSL_LIB" == "wolfssl" ]; then
+        echo "GatewayTester DTLS6 currently supports OpenSSL only."
+        exit 1
+    fi
     make SN=DTLS6 SSL_LIB="$SSL_LIB" $DEF1 $DEF2
 elif [ $1 == "clean" ] ; then
     make clean

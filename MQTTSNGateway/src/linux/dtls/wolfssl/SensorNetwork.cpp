@@ -32,7 +32,6 @@
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/openssl/ssl.h>
-#include "BioMethods.h"
 
 #include <memory>
 #include "SensorNetwork.h"
@@ -65,27 +64,28 @@ unsigned char cookie_secret[COOKIE_SECRET_LENGTH];
 
  ============================================*/
 
-#define MQTT_SN_NONBLOCKING_ACCEPT 0
-#define MQTT_SN_GOODCH_CB 0
-
 #define HRR_COOKIE 1
 #define MQTTSN_DTLS_MTU 1152
-#define BIO_CTRL_DGRAM_SET_CONNECTED 32
-#define BIO_CTRL_DGRAM_SET_RECV_TIMEOUT 33
-#define BIO_CTRL_DGRAM_GET_PEER 46
-#define MQTT_BIO_TYPE_DGRAM 0x90    // The type is not necessary. This is a custom type code to avoid conflict with the existing types.
+#define MQTT_WOLFSSL_CIPHERS "TLS13-AES128-GCM-SHA256"
 
-//#define MQTT_WOLFSSL_GROUPS "KYBER_LEVEL3"
-//#define MQTT_WOLFSSL_SIGALGS "dilithium3"
-//#define MQTT_WOLFSSL_CIPHERS "TLS13-AES128-GCM-SHA256"
-#define MQTT_WOLFSSL_CIPHERS "DEFAULT:!NULL"
+#if !defined(WOLFSSL_DTLS13)
+#error "wolfSSL must be built with DTLS 1.3 support"
+#endif
 
-#define wolfSSL_BIO_dgram_get_peer(bio, peer) \
-    wolfSSL_BIO_ctrl(bio, BIO_CTRL_DGRAM_GET_PEER, 0, (char *)(peer))
+#if !defined(WOLFSSL_HAVE_MLKEM) && !defined(HAVE_PQC)
+#error "wolfSSL must be built with ML-KEM/Kyber support"
+#endif
 
-struct CallbackContext {
-    sockaddr_in client_addr;
-    sockaddr_in server_addr;
+#ifndef MQTTSN_WOLFSSL_GROUPS
+#error "MQTTSN_WOLFSSL_GROUPS must select an explicit post-quantum group"
+#endif
+
+struct CallbackContext
+{
+    sockaddr_storage clientAddr;
+    sockaddr_storage serverAddr;
+    socklen_t clientAddrLen;
+    socklen_t serverAddrLen;
     SensorNetAddress* client;
 };
 
@@ -347,8 +347,9 @@ Connections::~Connections()
     {
         for (int i = 0; i < _numfds; i++)
         {
-            if (_ssls[i] != nullptr)
+            if (_ssls[i])
             {
+                wolfSSL_set_quiet_shutdown(_ssls[i], 1);
                 wolfSSL_shutdown(_ssls[i]);
                 wolfSSL_free(_ssls[i]);
             }
@@ -378,16 +379,10 @@ void Connections::initialize(int maxClient)
     }
     if ((_ssls = (WOLFSSL**) calloc(_maxfds, sizeof(WOLFSSL*))) == NULL)
     {
+        free(_pollfds);
+        _pollfds = nullptr;
         throw EXCEPTION("Can't allocate ssls.", 0);
     }
-}
-
-void Connections::closeSSL(int index)
-{
-    index += POLL_SSL;
-    wolfSSL_shutdown(_ssls[index]);
-    wolfSSL_free(_ssls[index]);
-    _ssls[index] = (WOLFSSL*) -1;
 }
 
 int Connections::getEventUnicast(void)
@@ -402,7 +397,8 @@ int Connections::getEventMulticast(void)
 
 int Connections::getEventClient(int index)
 {
-    return _pollfds[index + POLL_SSL].revents;
+	int idx = index + POLL_SSL;
+	return idx >= POLL_SSL && idx < _numfds ? _pollfds[idx].revents : 0;
 }
 
 int Connections::getSockMulticast(void)
@@ -433,7 +429,8 @@ int Connections::getSockUnicast(void)
 
 int Connections::getSockClient(int index)
 {
-    return _pollfds[index + POLL_SSL].fd;
+	int idx = index + POLL_SSL;
+	return idx >= POLL_SSL && idx < _numfds ? _pollfds[idx].fd : -1;
 }
 
 void Connections::close(int index)
@@ -441,23 +438,29 @@ void Connections::close(int index)
     D_NWSTACK("Connection %d closed\n", index);
     int idx = index + POLL_SSL;
     _mutex.lock();
+
+    if (idx < POLL_SSL || idx >= _numfds)
+    {
+        _mutex.unlock();
+        return;
+    }
+
     int sock = _pollfds[idx].fd;
     WOLFSSL *ssl = _ssls[idx];
+    int last = _numfds - 1;
 
-    for (; idx < _numfds; idx++)
+    for (; idx < last; idx++)
     {
         _ssls[idx] = _ssls[idx + 1];
         _pollfds[idx] = _pollfds[idx + 1];
-
-        if (_ssls[idx + 1] == 0)
-        {
-            break;
-        }
     }
+    _ssls[last] = nullptr;
+    memset(&_pollfds[last], 0, sizeof(_pollfds[last]));
+    _numfds--;
 
-    if (ssl != nullptr)
+    if (ssl)
     {
-        _numfds--;
+        wolfSSL_set_quiet_shutdown(ssl, 1);
         wolfSSL_shutdown(ssl);
         wolfSSL_free(ssl);
     }
@@ -476,6 +479,13 @@ int Connections::poll(int timeout)
 int Connections::addClientSSL(WOLFSSL *ssl, int sock)
 {
     _mutex.lock();
+
+    if (!ssl || sock < 0 || _numfds >= _maxfds)
+    {
+        _mutex.unlock();
+        return -1;
+    }
+
     _pollfds[_numfds].fd = sock;
     _pollfds[_numfds].events = POLLIN;
     _ssls[_numfds] = ssl;
@@ -496,9 +506,40 @@ int Connections::getNumOfClients(void)
     return _numfds - POLL_SSL > 0 ? _numfds - POLL_SSL : 0;
 }
 
+bool Connections::hasClient(SensorNetAddress *client)
+{
+    bool found = false;
+    _mutex.lock();
+    for (int i = POLL_SSL; i < _numfds; i++)
+    {
+        sockaddr_storage addr = { };
+        socklen_t addrLen = sizeof(addr);
+        if (getpeername(_pollfds[i].fd, (sockaddr*) &addr, &addrLen) == 0)
+        {
+            SensorNetAddress peer;
+            if (addr.ss_family == AF_INET)
+            {
+                peer.setSockaddr4((sockaddr_in*) &addr);
+            }
+            else if (addr.ss_family == AF_INET6)
+            {
+                peer.setSockaddr6((sockaddr_in6*) &addr);
+            }
+            if (peer.isMatch(client))
+            {
+                found = true;
+                break;
+            }
+        }
+    }
+    _mutex.unlock();
+    return found;
+}
+
 WOLFSSL* Connections::getClientSSL(int index)
 {
-    return _ssls[index + POLL_SSL];
+	int idx = index + POLL_SSL;
+	return idx >= POLL_SSL && idx < _numfds ? _ssls[idx] : nullptr;
 }
 
 void Connections::print(void)
@@ -527,10 +568,6 @@ void Connections::print(void)
 
 #define DTLS_TIMEOUT      4
 
-/* Certificate verification. Returns 1 if trusted, else 0 */
-int verify_cert(int ok, WOLFSSL_X509_STORE_CTX *ctx);
-
-
 SensorNetwork::SensorNetwork()
 {
     _conns = new Connections();
@@ -540,10 +577,7 @@ SensorNetwork::SensorNetwork()
 
 SensorNetwork::~SensorNetwork()
 {
-    if (_conns != nullptr)
-    {
-        delete _conns;
-    }
+    close();
 }
 
 int SensorNetwork::unicast(const uint8_t *payload, uint16_t payloadLength, SensorNetAddress *sendToAddr)
@@ -557,10 +591,16 @@ int SensorNetwork::unicast(const uint8_t *payload, uint16_t payloadLength, Senso
 
     _mutex.lock();
     WOLFSSL *ssl = _conns->getClientSSL(sendToAddr->getIndex());
-    int len = wolfSSL_write(ssl, payload, payloadLength);
-    int rc = wolfSSL_get_error(ssl, len);
-    if (rc < 0)
+    if (!ssl)
     {
+        _mutex.unlock();
+        return -1;
+    }
+
+    int len = wolfSSL_write(ssl, payload, payloadLength);
+    if (len <= 0)
+    {
+        int rc = wolfSSL_get_error(ssl, len);
         D_NWSTACK("error %d in SensorNetwork::unicast\n", rc);
         len = -1;
     }
@@ -606,52 +646,56 @@ int SensorNetwork::broadcast(const uint8_t *payload, uint16_t payloadLength)
 static int chGoodCb(WOLFSSL* ssl, void* arg)
 {
     CallbackContext* ctx = (CallbackContext*) arg;
-    if (!ctx) {
-        perror("Failed to allocate CallbackContext");
-        exit(EXIT_FAILURE);
+    if (!ctx || !ctx->client)
+    {
+        return WOLFSSL_FAILURE;
     }
-    // DTLS over IPv4
-    int client_fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    int family = ctx->clientAddr.ss_family;
+    int clientFd = socket(family, SOCK_DGRAM, 0);
+    if (clientFd < 0)
+    {
+        return WOLFSSL_FAILURE;
+    }
+
     int optval = 1;
-    setsockopt(client_fd, SOL_SOCKET, SO_REUSEADDR, (const void*) &optval, sizeof(optval));
-
-    // Bind to Dtls PortNo
-    bind(client_fd, (struct sockaddr*)&ctx->server_addr, sizeof(sockaddr_in));
-    if (connect(client_fd, (struct sockaddr*)&ctx->client_addr, sizeof(sockaddr_in)) == -1) {
-        perror("connect failed");
-        return -1;
+    if (setsockopt(clientFd, SOL_SOCKET, SO_REUSEADDR, (const void*) &optval, sizeof(optval)) < 0
+            || bind(clientFd, (sockaddr*) &ctx->serverAddr, ctx->serverAddrLen) < 0
+            || connect(clientFd, (sockaddr*) &ctx->clientAddr, ctx->clientAddrLen) < 0)
+    {
+        ::close(clientFd);
+        return WOLFSSL_FAILURE;
     }
-    ctx->client->setSockaddr4(&ctx->client_addr);
 
-    BIO *cbio = SSL_get_rbio(ssl);
-    BIO_set_fd(cbio, client_fd, BIO_NOCLOSE);
-    wolfSSL_set_fd(ssl, client_fd);
-    wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_PEER, 0, &ctx->client_addr);
-    wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, &ctx->client_addr);
+    if (family == AF_INET)
+    {
+        ctx->client->setSockaddr4((sockaddr_in*) &ctx->clientAddr);
+    }
+    else if (family == AF_INET6)
+    {
+        ctx->client->setSockaddr6((sockaddr_in6*) &ctx->clientAddr);
+    }
+    else
+    {
+        ::close(clientFd);
+        return WOLFSSL_FAILURE;
+    }
+
+    if (wolfSSL_dtls_set_peer(ssl, &ctx->clientAddr, ctx->clientAddrLen) != WOLFSSL_SUCCESS
+            || wolfSSL_set_dtls_fd_connected(ssl, clientFd) != WOLFSSL_SUCCESS)
+    {
+        ::close(clientFd);
+        return WOLFSSL_FAILURE;
+    }
 
     return WOLFSSL_SUCCESS;
 }
 
 int SensorNetwork::read(uint8_t *buf, uint16_t bufLen)
 {
-    int optval;
     int clientIndex = -1;
-    int sockListen = 0;
     char errmsg[256];
-    #ifndef MQTT_SN_GOODCH_CB
-        union
-        {
-            struct sockaddr_in s4;
-            struct sockaddr_in6 s6;
-        } client_addr;
-    #else
-        union
-            {
-                struct sockaddr_in s4;
-                struct sockaddr_in6 s6;
-        } client_addr;
-        CallbackContext context;
-    #endif
+    CallbackContext context = { };
 
     SensorNetAddress client;
     client.clear();
@@ -684,98 +728,108 @@ int SensorNetwork::read(uint8_t *buf, uint16_t bufLen)
 #else
         getUnicastClient(&client);
 #endif
-        sockListen = _conns->getSockUnicast();
+        int sockListen = _conns->getSockUnicast();
+        if (_conns->hasClient(&client))
+        {
+            clearRecvData(sockListen);
+            _mutex.unlock();
+            return 0;
+        }
 
         // Listen Connection
         WOLFSSL *ssl = wolfSSL_new(_dtlsctx);
-        WOLFSSL_BIO_METHOD *bio_methods;
-        bio_methods = wolfSSL_BIO_meth_new(MQTT_BIO_TYPE_DGRAM,
-                                                "mqtt-sn_dgram");
-    
-        if (!bio_methods)
-            throw EXCEPTION("wolfSSL_BIO_meth_new", 0);
-
-        wolfSSL_BIO_meth_set_write(bio_methods, mqtt_dgram_write);
-        wolfSSL_BIO_meth_set_read(bio_methods, mqtt_dgram_read);
-        wolfSSL_BIO_meth_set_puts(bio_methods, mqtt_dgram_puts);
-        wolfSSL_BIO_meth_set_ctrl(bio_methods, mqtt_dgram_ctrl);
-        wolfSSL_BIO_meth_set_create(bio_methods, mqtt_dgram_create);
-        wolfSSL_BIO_meth_set_destroy(bio_methods, mqtt_dgram_destroy);
-
-        mqtt_dgram_data *data = NULL;
-        data = (mqtt_dgram_data*)malloc(sizeof(mqtt_dgram_data));
-        WOLFSSL_BIO *bio = wolfSSL_BIO_new(bio_methods);
-
-        wolfSSL_BIO_set_fd(bio, sockListen, BIO_NOCLOSE);
-        wolfSSL_set_bio(ssl, bio, bio);
-        wolfSSL_set_options(ssl, WOLFSSL_OP_COOKIE_EXCHANGE);
-
-        #ifndef MQTT_SN_GOODCH_CB
-            client.cpyAddr4(&client_addr.s4); // We set the client address
-        #else
-            // TODO: here we can set the callback for wolfDTLS_SetChGoodCb()
-            client.cpyAddr4(&client_addr.s4);
-            context.client_addr = client_addr.s4;
-            context.server_addr = _serverAddr4;
-            context.client = &client;
-            if (wolfDTLS_SetChGoodCb(ssl, chGoodCb, &context) != WOLFSSL_SUCCESS) {
-                fprintf(stderr, "Error setting ClientHello callback\n");
-            }
-        #endif
-        
-        if (HRR_COOKIE) {
-            if (wolfSSL_send_hrr_cookie(ssl, NULL, 0)
-                != WOLFSSL_SUCCESS) {
-                    D_NWSTACK("Error sending HRR cookie\n");
-                }
-        } else {
-            wolfSSL_disable_hrr_cookie(ssl);
-        }
-        // Allow fragmented handshake messages
-        if (IS_DTLS13) {
-            wolfSSL_dtls13_allow_ch_frag(ssl, 1);
-        }
-
-        #ifdef MQTT_WOLFSSL_SIGALGS
-            if (wolfSSL_set1_sigalgs_list(ssl, MQTT_WOLFSSL_SIGALGS) != WOLFSSL_SUCCESS) {
-                D_NWSTACK("Error setting signature algorithms\n");
-            }
-        #endif
-        int ret;
-        // Do handshake
-        ret = wolfSSL_accept(ssl);
-        int err = wolfSSL_get_error(ssl, ret);        
-        if (ret <= 0)
+        if (!ssl)
         {
-            wolfSSL_ERR_error_string_n(wolfSSL_ERR_get_error(), errmsg, sizeof(errmsg));
-            WRITELOG("SSL_accept %s\n", errmsg);
-            wolfSSL_shutdown(ssl);
-            wolfSSL_free(ssl);
+            _mutex.unlock();
+            return -1;
+        }
+
+        if (_af == AF_INET)
+        {
+            sockaddr_in *clientAddr = (sockaddr_in*) &context.clientAddr;
+            sockaddr_in *serverAddr = (sockaddr_in*) &context.serverAddr;
+            client.cpyAddr4(clientAddr);
+            *serverAddr = _serverAddr4;
+            context.clientAddrLen = sizeof(*clientAddr);
+            context.serverAddrLen = sizeof(*serverAddr);
         }
         else
         {
-            // Handle client connection
-            #ifndef MQTT_SN_GOODCH_CB
-                // DTLS over IPv4
-                int client_fd = socket(AF_INET, SOCK_DGRAM, 0);
-                optval = 1;
-                setsockopt(client_fd, SOL_SOCKET, SO_REUSEADDR, (const void*) &optval, sizeof(optval));
-                // Bind to Dtls PortNo
-                bind(client_fd, (sockaddr*) &_serverAddr4, sizeof(sockaddr_in));
-                if (connect(client_fd, (struct sockaddr *)&client_addr, sizeof(client_addr)) == -1) {
-                    perror("connect failed");
-                    return -1;
-                } else {
-                }
-                client.setSockaddr4((sockaddr_in*) &client_addr.s4);
-                wolfSSL_BIO_set_fd(cbio, client_fd, BIO_NOCLOSE);
-                wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_PEER, 0, &client_addr);
-                wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, &client_addr);
-            #else
-                int client_fd = wolfSSL_get_fd(ssl);
-            #endif
-            // add ssl & socket to Connections instance
-            int index = _conns->addClientSSL(ssl, client_fd);
+            sockaddr_in6 *clientAddr = (sockaddr_in6*) &context.clientAddr;
+            sockaddr_in6 *serverAddr = (sockaddr_in6*) &context.serverAddr;
+            client.cpyAddr6(clientAddr);
+            *serverAddr = _serverAddr6;
+            context.clientAddrLen = sizeof(*clientAddr);
+            context.serverAddrLen = sizeof(*serverAddr);
+        }
+        context.client = &client;
+
+        if (wolfSSL_dtls_set_peer(ssl, &context.clientAddr, context.clientAddrLen) != WOLFSSL_SUCCESS
+                || wolfSSL_set_fd(ssl, sockListen) != WOLFSSL_SUCCESS)
+        {
+            wolfSSL_free(ssl);
+            _mutex.unlock();
+            return -1;
+        }
+        wolfSSL_set_options(ssl, WOLFSSL_OP_COOKIE_EXCHANGE);
+
+        if (wolfDTLS_SetChGoodCb(ssl, chGoodCb, &context) != WOLFSSL_SUCCESS)
+        {
+            wolfSSL_free(ssl);
+            _mutex.unlock();
+            return -1;
+        }
+
+#ifdef WOLFSSL_SEND_HRR_COOKIE
+        if (HRR_COOKIE)
+        {
+            if (wolfSSL_send_hrr_cookie(ssl, NULL, 0)
+                    != WOLFSSL_SUCCESS)
+            {
+                D_NWSTACK("Error enabling HRR cookie\n");
+            }
+        }
+        else
+        {
+            wolfSSL_disable_hrr_cookie(ssl);
+        }
+#endif
+
+        // Allow fragmented handshake messages
+        if (wolfSSL_dtls13_allow_ch_frag(ssl, 1) != WOLFSSL_SUCCESS)
+        {
+            wolfSSL_free(ssl);
+            _mutex.unlock();
+            return -1;
+        }
+
+        // Do handshake
+        int ret = wolfSSL_accept(ssl);
+        if (ret <= 0)
+        {
+            int err = wolfSSL_get_error(ssl, ret);
+            int clientFd = wolfSSL_get_fd(ssl);
+            wolfSSL_ERR_error_string_n(wolfSSL_ERR_get_error(), errmsg, sizeof(errmsg));
+            WRITELOG("wolfSSL_accept error=%d %s\n", err, errmsg);
+            wolfSSL_set_quiet_shutdown(ssl, 1);
+            wolfSSL_free(ssl);
+            if (clientFd >= 0 && clientFd != sockListen)
+            {
+                ::close(clientFd);
+            }
+        }
+        else
+        {
+            int clientFd = wolfSSL_get_fd(ssl);
+            int index = _conns->addClientSSL(ssl, clientFd);
+            if (index < 0)
+            {
+                wolfSSL_set_quiet_shutdown(ssl, 1);
+                wolfSSL_free(ssl);
+                ::close(clientFd);
+                _mutex.unlock();
+                return -1;
+            }
 
             // save SensorNetworkAddress of Client
             client.setIndex(index);
@@ -785,7 +839,7 @@ int SensorNetwork::read(uint8_t *buf, uint16_t bufLen)
             char clientaddrBuf[128];
             _senderAddr.sprint(clientaddrBuf);
             D_NWSTACK("DTLS accepted client is %s   index=%d client_fd=%d\n", clientaddrBuf, _senderAddr.getIndex(),
-                    client_fd);
+                    clientFd);
 #endif
         }
         _mutex.unlock();
@@ -806,7 +860,15 @@ int SensorNetwork::read(uint8_t *buf, uint16_t bufLen)
 
         for (int i = 0; i < numfds - POLL_SSL; i++)
         {
-            if (_conns->getEventClient(i) == POLLIN)
+            int events = _conns->getEventClient(i);
+            if (events & (POLLERR | POLLHUP | POLLNVAL))
+            {
+                _mutex.unlock();
+                _conns->close(i);
+                return -1;
+            }
+
+            if (events & POLLIN)
             {
                 D_NWSTACK("SSL Packet RECV\n");
                 int dtls = getSendClient(i, &client);
@@ -831,28 +893,33 @@ int SensorNetwork::read(uint8_t *buf, uint16_t bufLen)
                     ssl = _conns->getClientSSL(i);
 
                     recvlen = wolfSSL_read(ssl, (void*) buf, (size_t) bufLen);
-
-                    if (wolfSSL_get_error(ssl, recvlen) < 0)
+                    if (recvlen <= 0)
                     {
-                        D_NWSTACK("SSL RECV Error\n");
-                        _conns->close(i);
+                        int error = wolfSSL_get_error(ssl, recvlen);
+                        _mutex.unlock();
+                        if (error != WOLFSSL_ERROR_WANT_READ && error != WOLFSSL_ERROR_WANT_WRITE)
+                        {
+                            D_NWSTACK("wolfSSL_read error=%d\n", error);
+                            _conns->close(i);
+                            return -1;
+                        }
+                        return 0;
                     }
-                    else
-                    {
-                        client.cpyAddr(&_senderAddr);
-                        _senderAddr.setIndex(i);
+
+                    client.cpyAddr(&_senderAddr);
+                    _senderAddr.setIndex(i);
 
 #ifdef DEBUG_NW
-                        char clientaddrBuf[128];
-                        _senderAddr.sprint(clientaddrBuf);
-                        D_NWSTACK("Client %s ssl=%ld Received. idx=%d\n", clientaddrBuf, (long int )ssl, i);
+                    char clientaddrBuf[128];
+                    _senderAddr.sprint(clientaddrBuf);
+                    D_NWSTACK("Client %s ssl=%ld Received. idx=%d\n", clientaddrBuf, (long int )ssl, i);
 #endif
-                    }
                     _mutex.unlock();
                     return recvlen;
                 }
             }
         }
+        _mutex.unlock();
     }
     return 0;
 }
@@ -863,10 +930,6 @@ void SensorNetwork::initialize(void)
     char errmsg[256];
     uint16_t multicastPortNo = 0;
     uint16_t unicastPortNo = 0;
-
-    SensorNetAddress add;
-    sockaddr_in6 soadd;
-    add.setSockaddr6(&soadd);
 
 #ifndef DTLS6
     string ip;
@@ -952,19 +1015,13 @@ void SensorNetwork::initialize(void)
         wolfSSL_Debugging_ON();
     #endif
 
-    if (IS_DTLS13) {
-        _dtlsctx = wolfSSL_CTX_new(wolfDTLS_method());
-    } else {
-        _dtlsctx = wolfSSL_CTX_new(wolfDTLSv1_2_method());
-    }
+    _dtlsctx = wolfSSL_CTX_new(wolfDTLSv1_3_server_method());
     if (_dtlsctx == 0)
     {
         wolfSSL_ERR_error_string_n(wolfSSL_ERR_get_error(), errmsg, sizeof(errmsg));
         D_NWSTACK("SSL_CTX_new() %s\n", errmsg);
         throw EXCEPTION("SSL_CTX_new()", 0);
     }
-    wolfSSL_CTX_set_min_proto_version(_dtlsctx, DTLS1_VERSION);
-
     /* Set MTU for DTLS */
 #ifdef WOLFSSL_DTLS_MTU
     wolfSSL_CTX_dtls_set_mtu(_dtlsctx, MQTTSN_DTLS_MTU);
@@ -982,21 +1039,27 @@ void SensorNetwork::initialize(void)
         D_NWSTACK("SSL_CTX_use_PrivateKey_file() %s %s\n", theGateway->getGWParams()->gwPrivatekey, errmsg);
         throw EXCEPTION("SSL_CTX_use_PrivateKey_file()", 0);
     }
+    if (wolfSSL_CTX_check_private_key(_dtlsctx) != WOLFSSL_SUCCESS)
+    {
+        throw EXCEPTION("DTLS certificate and private key do not match.", 0);
+    }
 
     /* Client certification and cookie are not required */
     wolfSSL_CTX_set_verify(_dtlsctx, SSL_VERIFY_NONE, NULL);
-    // Disabling session ticket for DTLSv1.3
-    if (IS_DTLS13) {
-        wolfSSL_CTX_no_ticket_TLSv13(_dtlsctx);
+    wolfSSL_CTX_no_ticket_TLSv13(_dtlsctx);
+
+    if (wolfSSL_CTX_set_cipher_list(_dtlsctx, MQTT_WOLFSSL_CIPHERS) != WOLFSSL_SUCCESS)
+    {
+        throw EXCEPTION("Unable to configure the DTLS 1.3 cipher suite.", 0);
     }
 
-    wolfSSL_CTX_set_cipher_list(_dtlsctx, MQTT_WOLFSSL_CIPHERS);
-
-    #ifdef MQTT_WOLFSSL_GROUPS
-        if (wolfSSL_CTX_set1_groups_list(_dtlsctx, (char *) MQTT_WOLFSSL_GROUPS) != WOLFSSL_SUCCESS) {
-            D_NWSTACK("Error setting groups\n");
-        }
-    #endif
+#ifndef MQTTSN_WOLFSSL_GROUPS
+#error "MQTTSN_WOLFSSL_GROUPS must select a post-quantum key-exchange group"
+#endif
+    if (wolfSSL_CTX_set1_groups_list(_dtlsctx, MQTTSN_WOLFSSL_GROUPS) != WOLFSSL_SUCCESS)
+    {
+        throw EXCEPTION("Configured wolfSSL PQ group is unavailable.", 0);
+    }
     /*  Prepare UDP and UDP6 sockets for Multicasting and unicasting */
 #ifndef DTLS6
     if (openV4(&ip, multicastPortNo, unicastPortNo, ttl) < 0)
@@ -1375,9 +1438,16 @@ Connections* SensorNetwork::getConnections(void)
     return _conns;
 }
 
-
-int verify_cert(int ok, WOLFSSL_X509_STORE_CTX *ctx)
+void SensorNetwork::close()
 {
-    return 1;
+    if (_conns)
+    {
+        delete _conns;
+        _conns = nullptr;
+    }
+    if (_dtlsctx)
+    {
+        wolfSSL_CTX_free(_dtlsctx);
+        _dtlsctx = nullptr;
+    }
 }
-

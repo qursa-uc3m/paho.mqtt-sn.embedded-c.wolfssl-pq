@@ -29,7 +29,6 @@
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/openssl/ssl.h>
-#include "BioMethods.h"
 
 #include "LMqttsnClientApp.h"
 #include "LNetworkDtls.h"
@@ -45,15 +44,19 @@ extern LScreen* theScreen;
 extern bool theClientMode;
 
 #define DTLS_TIMEOUT      5
-
-#define BIO_CTRL_DGRAM_SET_CONNECTED 32
-#define BIO_CTRL_DGRAM_SET_RECV_TIMEOUT 33
-#define MQTT_BIO_TYPE_DGRAM 0x90    // The type is not necessary. This is a custom type code to avoid conflict with the existing types.
-
 #define MQTT_WOLFSSL_CIPHERS "TLS13-AES128-GCM-SHA256"
 
-/* Certificate verification. Returns 1 if trusted, else 0 */
-int verify_cert(int ok, WOLFSSL_X509_STORE_CTX *ctx);
+#if !defined(WOLFSSL_DTLS13)
+#error "The wolfSSL tester backend requires DTLS 1.3"
+#endif
+
+#if !defined(WOLFSSL_HAVE_MLKEM) && !defined(HAVE_PQC)
+#error "The wolfSSL tester backend requires ML-KEM/Kyber support"
+#endif
+
+#ifndef MQTTSN_WOLFSSL_GROUPS
+#error "MQTTSN_WOLFSSL_GROUPS must select a post-quantum key-exchange group"
+#endif
 
 /*=========================================
        Class LNetwork
@@ -82,11 +85,11 @@ int LNetwork::unicast(const uint8_t *xmitData, uint16_t dataLen)
 uint8_t* LNetwork::getMessage(int *len)
 {
     *len = 0;
-    uint16_t recvLen = 0;
+    int recvLen = 0;
     if (checkRecvBuf())
     {
         recvLen = LDtlsPort::recv(_rxDataBuf, MQTTSN_MAX_PACKET_SIZE, false, &_ipAddress, &_portNo);
-        if (_gwIpAddress && isUnicast() && (_ipAddress != _gwIpAddress) && (_portNo != _gwPortNo))
+        if (_gwIpAddress && isUnicast() && ((_ipAddress != _gwIpAddress) || (_portNo != _gwPortNo)))
         {
             return 0;
         }
@@ -154,6 +157,10 @@ LDtlsPort::LDtlsPort()
     _sockfdMcast = 0;
     _sockfdSsl = 0;
     _castStat = 0;
+    _ctx = 0;
+    _ssl = 0;
+    _sslIpAddr = 0;
+    _sslPortNo = 0;
 }
 
 LDtlsPort::~LDtlsPort()
@@ -164,15 +171,27 @@ LDtlsPort::~LDtlsPort()
 
 void LDtlsPort::close()
 {
+    if (_ssl)
+    {
+        wolfSSL_set_quiet_shutdown(_ssl, 1);
+        wolfSSL_shutdown(_ssl);
+        wolfSSL_free(_ssl);
+        _ssl = 0;
+    }
+    if (_ctx)
+    {
+        wolfSSL_CTX_free(_ctx);
+        _ctx = 0;
+    }
     if (_sockfdMcast > 0)
     {
         ::close(_sockfdMcast);
         _sockfdMcast = 0;
-        if (_sockfdSsl > 0)
-        {
-            ::close(_sockfdSsl);
-            _sockfdSsl = 0;
-        }
+    }
+    if (_sockfdSsl > 0)
+    {
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
     }
 }
 
@@ -180,19 +199,15 @@ bool LDtlsPort::open(LUdpConfig *config)
 {
     char errmsg[256];
     int optval = 0;
+    const char *caFile = getenv("MQTTSN_DTLS_CA_FILE");
+    const char *serverName = getenv("MQTTSN_DTLS_SERVER_NAME");
 
-    uint8_t sav = config->ipAddress[3];
-    config->ipAddress[3] = config->ipAddress[0];
-    config->ipAddress[0] = sav;
-    sav = config->ipAddress[2];
-    config->ipAddress[2] = config->ipAddress[1];
-    config->ipAddress[1] = sav;
-
-    _gIpAddr = getUint32((const uint8_t*) config->ipAddress);
+    memcpy(&_gIpAddr, config->ipAddress, sizeof(_gIpAddr));
     _gPortNo = htons(config->gPortNo);
     _uPortNo = htons(config->uPortNo);
 
-    if (_gPortNo == 0 || _gIpAddr == 0 || _uPortNo == 0)
+    if (_gPortNo == 0 || _gIpAddr == 0 || _uPortNo == 0 || caFile == 0 || serverName == 0
+            || serverName[0] == '\0')
     {
         return false;
     }
@@ -200,15 +215,11 @@ bool LDtlsPort::open(LUdpConfig *config)
     wolfSSL_load_error_strings();
     wolfSSL_library_init();
 
-    #ifdef DEBUG_TESTER
-        wolfSSL_Debugging_ON();
-    #endif
-    
-    if (IS_DTLS13) {
-        _ctx = wolfSSL_CTX_new(wolfDTLS_method());
-    } else {
-        _ctx = wolfSSL_CTX_new(wolfDTLSv1_2_method());
-    }
+#ifdef DEBUG_TESTER
+    wolfSSL_Debugging_ON();
+#endif
+
+    _ctx = wolfSSL_CTX_new(wolfDTLSv1_3_client_method());
 
     if (_ctx == 0)
     {
@@ -217,21 +228,27 @@ bool LDtlsPort::open(LUdpConfig *config)
         return false;
     }
 
-    /* Client certification and cookie are not required */
-    wolfSSL_CTX_set_verify(_ctx, SSL_VERIFY_PEER, verify_cert);
-
-    wolfSSL_CTX_set_cipher_list(_ctx, MQTT_WOLFSSL_CIPHERS);
-
-    #ifdef MQTT_WOLFSSL_GROUPS
-        if (wolfSSL_CTX_set1_groups_list(_ctx, (char *) MQTT_WOLFSSL_GROUPS) != WOLFSSL_SUCCESS) {
-            D_NWSTACK("Error setting groups\n");
-        }
-    #endif
+    wolfSSL_CTX_set_verify(_ctx, SSL_VERIFY_PEER, 0);
+    if (wolfSSL_CTX_load_verify_locations(_ctx, caFile, 0) != WOLFSSL_SUCCESS)
+    {
+        DISPLAY("Unable to load DTLS CA file %s\n", caFile);
+        close();
+        return false;
+    }
+    if (wolfSSL_CTX_set_cipher_list(_ctx, MQTT_WOLFSSL_CIPHERS) != WOLFSSL_SUCCESS
+            || wolfSSL_CTX_set1_groups_list(_ctx, MQTTSN_WOLFSSL_GROUPS) != WOLFSSL_SUCCESS)
+    {
+        DISPLAY("Unable to configure the required DTLS 1.3 PQ algorithms\n");
+        close();
+        return false;
+    }
+    _serverName = serverName;
 
     /* setup Multicast socket */
     _sockfdMcast = socket(AF_INET, SOCK_DGRAM, 0);
     if (_sockfdMcast < 0)
     {
+        close();
         return false;
     }
 
@@ -245,6 +262,7 @@ bool LDtlsPort::open(LUdpConfig *config)
 
     if (::bind(_sockfdMcast, (struct sockaddr*) &addrm, sizeof(addrm)) < 0)
     {
+        close();
         return false;
     }
 
@@ -271,17 +289,21 @@ bool LDtlsPort::open(LUdpConfig *config)
 
 bool LDtlsPort::isUnicast()
 {
-    return (_castStat == STAT_UNICAST);
+    return (_castStat == STAT_SSL);
 }
 
 int LDtlsPort::unicast(const uint8_t *buf, uint32_t length)
 {
+    if (_ssl == 0)
+    {
+        return -1;
+    }
     int status = wolfSSL_write(_ssl, buf, length);
     if (status <= 0)
     {
-        int rc = 0;
-        wolfSSL_get_error(_ssl, rc);
+        int rc = wolfSSL_get_error(_ssl, status);
         DISPLAY("errno == %d in LDtlsPort::unicast\n", rc);
+        (void) rc;
     }
     else
     {
@@ -431,10 +453,19 @@ int LDtlsPort::recvfrom(uint8_t *buf, uint16_t length, int flags, uint32_t *ipAd
     if (_castStat == STAT_SSL)
     {
         D_NWLOG("Ucast ");
-        if (wolfSSL_read(_ssl, buf, length) == 0)
+        status = wolfSSL_read(_ssl, buf, length);
+        if (status <= 0)
         {
+            int error = wolfSSL_get_error(_ssl, status);
+            if (error != WOLFSSL_ERROR_WANT_READ && error != WOLFSSL_ERROR_WANT_WRITE)
+            {
+                D_NWLOG("wolfSSL_read error %d\n", error);
+                return -1;
+            }
             return 0;
         }
+        sender.sin_addr.s_addr = _sslIpAddr;
+        sender.sin_port = _sslPortNo;
     }
     else if (_castStat == STAT_MULTICAST)
     {
@@ -500,7 +531,6 @@ int LDtlsPort::sslConnect(uint32_t ipAddress, in_port_t portNo)
         wolfSSL_set_quiet_shutdown(_ssl, 1);
         wolfSSL_shutdown(_ssl);
         wolfSSL_free(_ssl);
-        _sockfdSsl = 0;
         _ssl = 0;
     }
 
@@ -508,6 +538,7 @@ int LDtlsPort::sslConnect(uint32_t ipAddress, in_port_t portNo)
     {
         D_NWLOG("LDtlsPort::sslConnect socket exists.\n");
         ::close(_sockfdSsl);
+        _sockfdSsl = 0;
     }
 
     _sockfdSsl = socket(AF_INET, SOCK_DGRAM, 0);
@@ -517,6 +548,10 @@ int LDtlsPort::sslConnect(uint32_t ipAddress, in_port_t portNo)
         return -1;
     }
     setsockopt(_sockfdSsl, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    timeval timeout;
+    timeout.tv_sec = DTLS_TIMEOUT;
+    timeout.tv_usec = 0;
+    setsockopt(_sockfdSsl, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
     struct sockaddr_in addr;
     addr.sin_family = AF_INET;
@@ -534,79 +569,60 @@ int LDtlsPort::sslConnect(uint32_t ipAddress, in_port_t portNo)
     dest.sin_family = AF_INET;
     dest.sin_port = portNo;
     dest.sin_addr.s_addr = ipAddress;
-    int rc = 0;
     errno = 0;
-    
-    WOLFSSL_BIO* cbio;
-    WOLFSSL_BIO_METHOD *bio_methods;
-    mqtt_dgram_data *data = NULL;
-    data = (mqtt_dgram_data*)malloc(sizeof(mqtt_dgram_data));
-
-    bio_methods = wolfSSL_BIO_meth_new(MQTT_BIO_TYPE_DGRAM,
-                                            "mqtt-sn_dgram");
-
-    cbio = wolfSSL_BIO_new(bio_methods);
-    wolfSSL_BIO_set_fd(cbio, _sockfdSsl, BIO_NOCLOSE);
-
-    wolfSSL_BIO_meth_set_write(bio_methods, mqtt_dgram_write);
-    wolfSSL_BIO_meth_set_read(bio_methods, mqtt_dgram_read);
-    wolfSSL_BIO_meth_set_puts(bio_methods, mqtt_dgram_puts);
-    wolfSSL_BIO_meth_set_ctrl(bio_methods, mqtt_dgram_ctrl);
-    wolfSSL_BIO_meth_set_create(bio_methods, mqtt_dgram_create);
-    wolfSSL_BIO_meth_set_destroy(bio_methods, mqtt_dgram_destroy);
-
-    
-
-    connect(_sockfdSsl, (sockaddr*) &dest, sizeof(sockaddr_in));
-    if (data != NULL) {
-        wolfSSL_BIO_set_data(cbio, data);
-    } else {
-        D_NWLOG("LDtlsPort::sslConnect Failed to allocate mqtt_ssl_data\n");
+    if (connect(_sockfdSsl, (sockaddr*) &dest, sizeof(dest)) < 0)
+    {
+        D_NWLOG("LDtlsPort::sslConnect Can't connect the UDP socket\n");
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
         return -1;
     }
-    wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, &dest);
 
-    if (_ctx == NULL) {
+    if (_ctx == 0)
+    {
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
         return -1;
     }
+
     _ssl = wolfSSL_new(_ctx);
-    wolfSSL_set_bio(_ssl, cbio, cbio);
+    if (_ssl == 0)
+    {
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
+        return -1;
+    }
+    if (wolfSSL_dtls_set_peer(_ssl, &dest, sizeof(dest)) != WOLFSSL_SUCCESS
+            || wolfSSL_set_dtls_fd_connected(_ssl, _sockfdSsl) != WOLFSSL_SUCCESS
+            || wolfSSL_check_domain_name(_ssl, _serverName.c_str()) != WOLFSSL_SUCCESS)
+    {
+        wolfSSL_free(_ssl);
+        _ssl = 0;
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
+        return -1;
+    }
 
     D_NWLOG("LDtlsPort::sslConnect connect to %-15s:%-6u\n", inet_ntoa(dest.sin_addr), htons(dest.sin_port));
 
-    timeval timeout;
-    timeout.tv_sec = DTLS_TIMEOUT;
-    timeout.tv_usec = 0;
-    wolfSSL_BIO_ctrl(cbio, BIO_CTRL_DGRAM_SET_RECV_TIMEOUT, 0, &timeout);
-
-    if (HRR_COOKIE) {
-        wolfSSL_NoKeyShares(_ssl);
-    }
-    #ifdef MQTT_WOLFSSL_SIGALGS
-        if (wolfSSL_set1_sigalgs_list(_ssl, MQTT_WOLFSSL_SIGALGS) != WOLFSSL_SUCCESS) {
-            D_NWSTACK("Error setting signature algorithms\n");
-        }
-    #endif
     int stat = wolfSSL_connect(_ssl);
 
-    if (stat != 1)
+    if (stat != WOLFSSL_SUCCESS || wolfSSL_get_verify_result(_ssl) != X509_V_OK)
     {
-        rc = -1;
-        D_NWLOG("SSL fail to connect\n");
+        int error = wolfSSL_get_error(_ssl, stat);
+        D_NWLOG("SSL failed to connect: %d\n", error);
+        (void) error;
+        wolfSSL_free(_ssl);
+        _ssl = 0;
+        ::close(_sockfdSsl);
+        _sockfdSsl = 0;
+        return -1;
     }
-    else
-    {
-        rc = 1;
-        D_NWLOG("SSL connected\n");
-    }
-    return rc;
-}
-
-int verify_cert(int ok, WOLFSSL_X509_STORE_CTX *ctx)
-{
+    D_NWLOG("SSL connected\n");
+    _sslIpAddr = ipAddress;
+    _sslPortNo = portNo;
     return 1;
 }
 
 
 #endif
-
