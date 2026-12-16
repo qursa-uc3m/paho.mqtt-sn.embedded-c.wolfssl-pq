@@ -272,7 +272,7 @@ static const uint8_t test_sender_id[MQTTSN_PROTECTION_SENDER_ID_LEN] = {
 
 /* Test topic */
 #define TEST_TOPIC       "test/mqttsn2-prot"
-#define TEST_TOPIC_LEN   18
+#define TEST_TOPIC_LEN   (sizeof(TEST_TOPIC) - 1)
 #define TEST_PAYLOAD     "protected message"
 #define TEST_PAYLOAD_LEN 17
 
