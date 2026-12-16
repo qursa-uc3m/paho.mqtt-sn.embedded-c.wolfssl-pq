@@ -17,3 +17,4 @@ CMakeFiles/
 CMakeCache.txt
 bin/
 /build.gateway/
+!/shared/Transport.cmake

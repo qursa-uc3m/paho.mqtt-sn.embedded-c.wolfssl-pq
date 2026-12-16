@@ -1,17 +1,25 @@
 /*******************************************************************************
- * Copyright (c) 2014 IBM Corp.
+ * Copyright (c) 2014, 2026 IBM Corp., Ian Craggs
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
  *
+ * AI Disclosure: This file was partly AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+ *
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
+ *
  * Contributors:
  *    Ian Craggs - initial API and implementation and/or initial documentation
+ *    Ian Craggs - use Claude.ai to add guards in deserialize functions
  *******************************************************************************/
 
 #include "StackTrace.h"
@@ -36,11 +44,15 @@ int MQTTSNDeserialize_connect(MQTTSNPacket_connectData* data, unsigned char* buf
 	int rc = 0;
 	int version;
 	int mylen = 0;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - curdata < 2)
+	if (!buf_avail(curdata, enddata, 2))          /* type(1) + flags(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_CONNECT)
@@ -49,6 +61,9 @@ int MQTTSNDeserialize_connect(MQTTSNPacket_connectData* data, unsigned char* buf
 	flags.all = readChar(&curdata);
 	data->cleansession = flags.bits.cleanSession;
 	data->willFlag = flags.bits.will;
+
+	if (!buf_avail(curdata, enddata, 3))          /* protocolID(1) + duration(2) */
+		goto exit;
 
 	if ((version = (int)readChar(&curdata)) != MQTTSN_PROTOCOL_VERSION)
 		goto exit;
@@ -108,11 +123,15 @@ int MQTTSNDeserialize_disconnect(int* duration, unsigned char* buf, int buflen)
 	unsigned char* enddata = NULL;
 	int rc = -1;
 	int mylen;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - curdata < 1)
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_DISCONNECT)
@@ -200,11 +219,15 @@ int MQTTSNDeserialize_pingreq(MQTTSNString* clientID, unsigned char* buf, int le
 	unsigned char* enddata = &buf[len];
 	int rc = 0;
 	int mylen = 0;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - curdata < 1)
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_PINGREQ)
@@ -263,11 +286,17 @@ int MQTTSNDeserialize_willtopic1(int *willQoS, unsigned char *willRetain, MQTTSN
 	unsigned char* enddata = &buf[len];
 	int rc = 0;
 	int mylen = 0;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
 	if (enddata > buf + len)
+		goto exit;
+	if (!buf_avail(curdata, enddata, 2))          /* type(1) + flags(1) */
 		goto exit;
 
 	if (readChar(&curdata) != packet_type)
@@ -325,11 +354,17 @@ int MQTTSNDeserialize_willmsg1(MQTTSNString* willMsg, unsigned char* buf, int le
 	unsigned char* enddata = &buf[len];
 	int rc = 0;
 	int mylen = 0;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, len, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
 	if (enddata > buf + len)
+		goto exit;
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != packet_type)

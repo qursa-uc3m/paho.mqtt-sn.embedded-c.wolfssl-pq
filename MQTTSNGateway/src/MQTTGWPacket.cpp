@@ -1,12 +1,12 @@
 /**************************************************************************************
- * Copyright (c) 2009, 2014 IBM Corp. Tomoaki YAMAGUCHI
+ * Copyright (c) 2009, 2026 IBM Corp., Ian Craggs, Tomoaki YAMAGUCHI
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
  *
@@ -508,11 +508,11 @@ char* MQTTGWPacket::getMsgId(char* pbuf)
         getPUBLISH(&pub);
         if (_header.bits.dup)
         {
-            sprintf(pbuf, "+%04X", pub.msgId);
+            snprintf(pbuf, 6, "+%04X", pub.msgId);
         }
         else
         {
-            sprintf(pbuf, " %04X", pub.msgId);
+            snprintf(pbuf, 6, " %04X", pub.msgId);
         }
         break;
     case SUBSCRIBE:
@@ -523,15 +523,15 @@ char* MQTTGWPacket::getMsgId(char* pbuf)
     case PUBCOMP:
     case SUBACK:
     case UNSUBACK:
-        sprintf(pbuf, " %02X%02X", _data[0], _data[1]);
+        snprintf(pbuf, 6, " %02X%02X", _data[0], _data[1]);
         break;
     default:
-        sprintf(pbuf, "    ");
+        snprintf(pbuf, 5, "    ");
         break;
     }
     if (strcmp(pbuf, " 0000") == 0)
     {
-        sprintf(pbuf, "    ");
+        snprintf(pbuf, 5, "    ");
     }
     return pbuf;
 }
@@ -609,7 +609,7 @@ char* MQTTGWPacket::print(char* pbuf)
     int size = len > SIZE_OF_LOG_PACKET ? SIZE_OF_LOG_PACKET : len;
     for (int i = 0; i < size; i++)
     {
-        sprintf(*pptr, " %02X", packetData[i]);
+        snprintf(*pptr, 4, " %02X", packetData[i]);
         *pptr += 3;
     }
     **pptr = 0;

@@ -1,12 +1,12 @@
 /**************************************************************************************
- * Copyright (c) 2016, Tomoaki Yamaguchi
+ * Copyright (c) 2016, 2026 Tomoaki Yamaguchi
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
  *
@@ -23,7 +23,6 @@
 #include "Timer.h"
 #include "MQTTSNGWDefines.h"
 
-using namespace std;
 using namespace MQTTSNGW;
 
 /*=====================================
@@ -38,7 +37,7 @@ const char* currentDateTime()
 	gettimeofday(&now, 0);
 	tstruct = *localtime(&now.tv_sec);
 	strftime(theCurrentTime, sizeof(theCurrentTime), "%Y%m%d %H%M%S", &tstruct);
-	sprintf(theCurrentTime + 15, ".%03d", (int)now.tv_usec / 1000 );
+	snprintf(theCurrentTime + 15, sizeof(theCurrentTime) - 15, ".%03d", (int)now.tv_usec / 1000);
 	return theCurrentTime;
 }
 
@@ -202,12 +201,12 @@ void LightIndicator::pinMode(int gpioNo)
 	}
 	char no[4];
 
-	sprintf(no,"%d", gpioNo);
+	snprintf(no, sizeof(no), "%d", gpioNo);
 	rc = write(fd, no, strlen(no));
 	close(fd);
 
 	char fileName[64];
-	sprintf( fileName, "/sys/class/gpio/gpio%d/direction", gpioNo);
+	snprintf(fileName, sizeof(fileName), "/sys/class/gpio/gpio%d/direction", gpioNo);
 
 	fd = open(fileName, O_WRONLY);
 	if ( fd < 0 )
@@ -216,7 +215,7 @@ void LightIndicator::pinMode(int gpioNo)
 	}
 	rc = write(fd,"out", 3);
 	close(fd);
-	sprintf( fileName, "/sys/class/gpio/gpio%d/value", gpioNo);
+	snprintf(fileName, sizeof(fileName), "/sys/class/gpio/gpio%d/value", gpioNo);
 	fd = open(fileName, O_WRONLY);
 	if ( fd > 0 )
 	{

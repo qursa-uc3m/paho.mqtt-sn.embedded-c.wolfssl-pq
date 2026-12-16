@@ -1,12 +1,12 @@
 #*******************************************************************************
-#  Copyright (c) 2022 a1lu
+#  Copyright (c) 2022, 2026 a1lu, Ian Craggs
 #
 #  All rights reserved. This program and the accompanying materials
-#  are made available under the terms of the Eclipse Public License v1.0
+#  are made available under the terms of the Eclipse Public License v2.0
 #  and Eclipse Distribution License v1.0 which accompany this distribution.
 #
 #  The Eclipse Public License is available at
-#     http://www.eclipse.org/legal/epl-v10.html
+#     http://www.eclipse.org/legal/epl-v20.html
 #  and the Eclipse Distribution License is available at
 #    http://www.eclipse.org/org/documents/edl-v10.php.
 #
@@ -35,138 +35,72 @@ IF(NOT DEFINED SENSORNET)
 ENDIF()
 MESSAGE(STATUS "SENSORNET: " ${SENSORNET})
 
-# wolfSSL support, SSL library handling:
-set(SSL_LIB "openssl" CACHE STRING "Choose SSL Library: openssl or wolfssl")
-set_property(CACHE SSL_LIB PROPERTY STRINGS "openssl" "wolfssl")
-
-if(NOT SSL_LIB STREQUAL "openssl" AND NOT SSL_LIB STREQUAL "wolfssl")
-    message(FATAL_ERROR "Invalid SSL_LIB value: ${SSL_LIB}. Valid values are 'openssl', 'wolfssl'.")
-endif()
-
-string(TOLOWER ${SSL_LIB} SSL_LIB_LOWER)
-MESSAGE(STATUS "SSL_LIB: " ${SSL_LIB})
-
-if(SSL_LIB_LOWER STREQUAL "wolfssl")
-    find_library(WOLFSSL_LIBRARY wolfssl HINTS /usr/local/lib)
-    find_path(WOLFSSL_INCLUDE_DIR wolfssl/wolfcrypt/settings.h HINTS /usr/local/include)
-    if(WOLFSSL_LIBRARY AND WOLFSSL_INCLUDE_DIR)
-        message(STATUS "Compiling with wolfSSL support")
-        add_definitions(-DUSE_WOLFSSL)
-    else()
-        message(FATAL_ERROR "wolfSSL not found")
-    endif()
-    # print message with the path of the wolfSSL library and include directory
-    message(STATUS "wolfSSL library: ${WOLFSSL_LIBRARY}")
-    message(STATUS "wolfSSL include directory: ${WOLFSSL_INCLUDE_DIR}")
-
-    SET(WOLFSSL_GROUPS "SecP256r1MLKEM768" CACHE STRING
-        "Colon-separated wolfSSL post-quantum key-exchange groups")
-    IF(WOLFSSL_GROUPS STREQUAL "")
-        message(FATAL_ERROR "WOLFSSL_GROUPS must select at least one post-quantum group")
-    ENDIF()
-    MESSAGE(STATUS "wolfSSL PQ groups: ${WOLFSSL_GROUPS}")
-endif()
-
-SET(SENSORNET_DIR ${OS}/${SENSORNET})
-IF(SENSORNET STREQUAL "dtls")
-    SET(SENSORNET_DIR ${SENSORNET_DIR}/${SSL_LIB})
-ENDIF()
-
 ADD_DEFINITIONS(${DEFS})
 MESSAGE(STATUS "Definitions: " ${DEFS})
 
 ADD_LIBRARY(mqtt-sngateway_common
-    MQTTGWConnectionHandler.cpp
-    MQTTGWPacket.cpp
-    MQTTGWPublishHandler.cpp
-    MQTTGWSubscribeHandler.cpp
-    MQTTSNGateway.cpp
-    MQTTSNGWBrokerRecvTask.cpp
-    MQTTSNGWBrokerSendTask.cpp
-    MQTTSNGWClient.cpp
-    MQTTSNGWClientRecvTask.cpp
-    MQTTSNGWClientSendTask.cpp
-    MQTTSNGWConnectionHandler.cpp
-    MQTTSNGWLogmonitor.cpp
-    MQTTSNGWPacket.cpp
-    MQTTSNGWPacketHandleTask.cpp
-    MQTTSNGWProcess.cpp
-    MQTTSNGWPublishHandler.cpp
-    MQTTSNGWSubscribeHandler.cpp
-    MQTTSNGWEncapsulatedPacket.cpp
-    MQTTSNGWForwarder.cpp
-    MQTTSNGWQoSm1Proxy.cpp
-    MQTTSNGWAdapter.cpp
-    MQTTSNGWAggregater.cpp
-    MQTTSNGWClientList.cpp
-    MQTTSNGWTopic.cpp
-    MQTTSNGWAdapterManager.cpp
-    MQTTSNAggregateConnectionHandler.cpp
-    MQTTSNGWMessageIdTable.cpp
-    MQTTSNGWAggregateTopicTable.cpp
-    ${SENSORNET_DIR}/SensorNetwork.cpp
-    ${SENSORNET_DIR}/SensorNetwork.h
-    ${OS}/Timer.cpp
-    ${OS}/Timer.h
-    ${OS}/${SSL_LIB}/Network.cpp
-    ${OS}/${SSL_LIB}/Network.h
-    ${OS}/Threading.cpp
-    ${OS}/Threading.h
-)
+       MQTTGWConnectionHandler.cpp
+       MQTTGWPacket.cpp
+       MQTTGWPublishHandler.cpp
+       MQTTGWSubscribeHandler.cpp
+       MQTTSNGateway.cpp
+       MQTTSNGWBrokerRecvTask.cpp
+       MQTTSNGWBrokerSendTask.cpp
+       MQTTSNGWClient.cpp
+       MQTTSNGWClientRecvTask.cpp
+       MQTTSNGWClientSendTask.cpp
+       MQTTSNGWConnectionHandler.cpp
+       MQTTSNGWLogmonitor.cpp
+       MQTTSNGWPacket.cpp
+       MQTTSNGWPacketHandleTask.cpp
+       MQTTSNGWProcess.cpp
+       MQTTSNGWPublishHandler.cpp
+       MQTTSNGWSubscribeHandler.cpp
+       MQTTSNGWEncapsulatedPacket.cpp
+       MQTTSNGWForwarder.cpp
+       MQTTSNGWQoSm1Proxy.cpp
+       MQTTSNGWAdapter.cpp
+       MQTTSNGWAggregater.cpp
+       MQTTSNGWClientList.cpp
+       MQTTSNGWTopic.cpp
+       MQTTSNGWAdapterManager.cpp
+       MQTTSNAggregateConnectionHandler.cpp
+       MQTTSNGWMessageIdTable.cpp
+       MQTTSNGWAggregateTopicTable.cpp
+       ${OS}/Timer.cpp
+       ${OS}/Timer.h
+       ${OS}/Threading.cpp
+       ${OS}/Threading.h
+       )
 
-# linux
-link_directories("/usr/local/lib")
-
-# Mac
-if(SSL_LIB_LOWER STREQUAL "openssl")
-    link_directories("/usr/local/opt/openssl/lib")
-endif() ## TODO (wolfSSL): test on Mac
-
-if(SSL_LIB_LOWER STREQUAL "wolfssl")
-    target_compile_definitions(mqtt-sngateway_common PRIVATE
-       MQTTSN_WOLFSSL_GROUPS="${WOLFSSL_GROUPS}"
-    )
-    target_include_directories(mqtt-sngateway_common
+TARGET_INCLUDE_DIRECTORIES(mqtt-sngateway_common
        PUBLIC
        .
        ${OS}
-       ${OS}/${SSL_LIB}
-       ${OS}/${SENSORNET}
-       ${SENSORNET_DIR}
-       ../../MQTTSNPacket/src
-       ${WOLFSSL_INCLUDE_DIR}
-    )
-else()
-    target_include_directories(mqtt-sngateway_common
-       PUBLIC
-       .
-       ${OS}
-       ${OS}/${SSL_LIB}
-       ${OS}/${SENSORNET}
-       ${SENSORNET_DIR}
        ../../MQTTSNPacket/src
        /usr/local/include
-       /usr/local/opt/openssl/include
-    )
-endif()
+       )
 
-# Common libraries
-SET(TARGET_LIBRARIES MQTTSNPacket pthread)
+include(../../shared/Transport.cmake)
+configure_transport(mqtt-sngateway_common)
 
-# Add SSL library based on the SSL_LIB_LOWER variable
-IF(SSL_LIB_LOWER STREQUAL "wolfssl")
-    LIST(APPEND TARGET_LIBRARIES ${WOLFSSL_LIBRARY})
-ELSE()
-    LIST(APPEND TARGET_LIBRARIES ssl crypto)
-ENDIF()
-
-# Add bluetooth library if SENSORNET matches "rfcomm"
 IF(SENSORNET MATCHES "rfcomm")
-    LIST(APPEND TARGET_LIBRARIES bluetooth)
-ENDIF()
 
-# Link the libraries
-TARGET_LINK_LIBRARIES(mqtt-sngateway_common PRIVATE ${TARGET_LIBRARIES})
+TARGET_LINK_LIBRARIES(mqtt-sngateway_common
+       PRIVATE
+       MQTTSNPacket
+       pthread
+       bluetooth
+       )
+ELSE()
+
+TARGET_LINK_LIBRARIES(mqtt-sngateway_common
+       PRIVATE
+       MQTTSNPacket
+       pthread
+       )
+       
+ENDIF()
 
 ADD_EXECUTABLE(MQTT-SNGateway
        mainGateway.cpp

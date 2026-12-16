@@ -1,18 +1,26 @@
 /*******************************************************************************
- * Copyright (c) 2014, 2015 IBM Corp.
+ * Copyright (c) 2014, 2026 IBM Corp., Ian Craggs
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * AI Disclosure: This file was partly AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+ *
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
  *
  * Contributors:
  *    Ian Craggs - initial API and implementation and/or initial documentation
  *    Nicholas Humfrey - Reformatting to make more consistent; bug 453862
+ *    Ian Craggs - use Claude.ai to add guards in deserialize functions
  *******************************************************************************/
 
 #include "MQTTSNPacket.h"
@@ -88,11 +96,16 @@ int MQTTSNDeserialize_connack(int* connack_rc, unsigned char* buf, int buflen)
 	unsigned char* enddata = NULL;
 	int rc = 0;
 	int mylen;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += (rc = MQTTSNPacket_decode(curdata, buflen, &mylen)); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - buf < 3)
+	/* type(1) + connack_rc(1) */
+	if (!buf_avail(curdata, enddata, 2))
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_CONNACK)
@@ -198,11 +211,15 @@ int MQTTSNDeserialize_pingresp(unsigned char* buf, int buflen)
 	unsigned char* enddata = NULL;
 	int rc = 0;
 	int mylen;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - curdata < 1)
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_PINGRESP)
@@ -365,7 +382,7 @@ int MQTTSNDeserialize_willtopicreq(unsigned char* buf, int buflen)
 		goto exit;
 	}
 	enddata = buf + mylen;
-	if (enddata - curdata < 1)
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_WILLTOPICREQ)
@@ -400,7 +417,7 @@ int MQTTSNDeserialize_willmsgreq(unsigned char* buf, int buflen)
 		goto exit;
 	}
 	enddata = buf + mylen;
-	if (enddata - curdata < 1)
+	if (!buf_avail(curdata, enddata, 1))          /* type(1) */
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_WILLMSGREQ)
@@ -426,11 +443,16 @@ int MQTTSNDeserialize_willtopicresp(int* resp_rc, unsigned char* buf, int buflen
 	unsigned char* enddata = NULL;
 	int rc = 0;
 	int mylen;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - buf < 3)
+	/* type(1) + resp_rc(1) */
+	if (!buf_avail(curdata, enddata, 2))
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_WILLTOPICRESP)
@@ -458,11 +480,16 @@ int MQTTSNDeserialize_willmsgresp(int* resp_rc, unsigned char* buf, int buflen)
 	unsigned char* enddata = NULL;
 	int rc = 0;
 	int mylen;
+	int lenlen;
 
 	FUNC_ENTRY;
-	curdata += MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	lenlen = MQTTSNPacket_decode(curdata, buflen, &mylen); /* read length */
+	if (lenlen < 0)
+		goto exit;
+	curdata += lenlen;
 	enddata = buf + mylen;
-	if (enddata - buf < 3)
+	/* type(1) + resp_rc(1) */
+	if (!buf_avail(curdata, enddata, 2))
 		goto exit;
 
 	if (readChar(&curdata) != MQTTSN_WILLMSGRESP)

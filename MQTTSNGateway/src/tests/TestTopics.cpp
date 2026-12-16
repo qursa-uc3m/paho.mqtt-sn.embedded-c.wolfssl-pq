@@ -1,12 +1,12 @@
 /**************************************************************************************
- * Copyright (c) 2016, Tomoaki Yamaguchi
+ * Copyright (c) 2016, 2026 Tomoaki Yamaguchi
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
  *
@@ -136,7 +136,7 @@ void TestTopics::test(void)
 
 	for ( int i = 1; i < 10 ; i++ )
 	{
-		sprintf(tp[i], "Topic/+/%d", i);
+		snprintf(tp[i], sizeof(tp[i]), "Topic/+/%d", i);
 		topic[i].type = MQTTSN_TOPIC_TYPE_NORMAL;
 		topic[i].data.long_.len = strlen(tp[i]);
 		topic[i].data.long_.name = tp[i];
@@ -215,7 +215,7 @@ void TestTopics::test(void)
 	{
 		MQTTSN_topicid tp1;
 		char tp0[20];
-		sprintf(tp0, "Topic/%d/%d", i, i);
+		snprintf(tp0, sizeof(tp0), "Topic/%d/%d", i, i);
 		tp1.type = MQTTSN_TOPIC_TYPE_NORMAL;
 		tp1.data.long_.len = strlen(tp0);
 		tp1.data.long_.name = tp0;
@@ -238,7 +238,7 @@ void TestTopics::test(void)
 	{
 		MQTTSN_topicid tp1;
 		char tp0[20];
-		sprintf(tp0, "Topic/%d", i);
+		snprintf(tp0, sizeof(tp0), "Topic/%d", i);
 		tp1.type = MQTTSN_TOPIC_TYPE_NORMAL;
 		tp1.data.long_.len = strlen(tp0);
 		tp1.data.long_.name = tp0;
@@ -262,7 +262,7 @@ void TestTopics::test(void)
 	{
 		MQTTSN_topicid tpid1;
 		char tp0[20];
-		sprintf(tp0, "TOPIC/%d/%d", i, i);
+		snprintf(tp0, sizeof(tp0), "TOPIC/%d/%d", i, i);
 		tpid1.type = MQTTSN_TOPIC_TYPE_NORMAL;
 		tpid1.data.long_.len = strlen(tp0);
 		tpid1.data.long_.name = tp0;

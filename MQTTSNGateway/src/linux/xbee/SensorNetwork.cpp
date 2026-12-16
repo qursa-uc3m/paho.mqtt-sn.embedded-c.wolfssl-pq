@@ -1,12 +1,12 @@
 /**************************************************************************************
- * Copyright (c) 2016, Tomoaki Yamaguchi
+ * Copyright (c) 2016, 2026 Tomoaki Yamaguchi
  *
  * All rights reserved. This program and the accompanying materials
- * are made available under the terms of the Eclipse Public License v1.0
+ * are made available under the terms of the Eclipse Public License v2.0
  * and Eclipse Distribution License v1.0 which accompany this distribution.
  *
  * The Eclipse Public License is available at
- *    http://www.eclipse.org/legal/epl-v10.html
+ *    http://www.eclipse.org/legal/epl-v20.html
  * and the Eclipse Distribution License is available at
  *   http://www.eclipse.org/org/documents/edl-v10.php.
  *
@@ -85,7 +85,7 @@ char* SensorNetAddress::sprint(char* buf)
 	char* pbuf = buf;
 	for ( int i = 0; i < 8; i++ )
 	{
-		sprintf(pbuf, "%02X", _address64[i]);
+		snprintf(pbuf, 3, "%02X", _address64[i]);
 		pbuf += 2;
 	}
 	return buf;
@@ -131,7 +131,7 @@ void SensorNetwork::initialize(void)
 	}
 	setApiMode(apimode);
 	_description = "API mode ";
-	sprintf(param, "%d", apimode);
+	snprintf(param, sizeof(param), "%d", apimode);
 	_description += param;
 
 	if (theProcess->getParam("Baudrate", param) == 0)
@@ -139,7 +139,7 @@ void SensorNetwork::initialize(void)
 		baudrate = (uint32_t)atoi(param);
 	}
 	_description += ", Baudrate ";
-	sprintf(param ,"%d", baudrate);
+	snprintf(param, sizeof(param), "%d", baudrate);
 	_description += param;
 
 	theProcess->getParam("SerialDevice", param);
