@@ -564,7 +564,6 @@ SensorNetwork::SensorNetwork()
 {
     _conns = new Connections();
     _dtlsctx = nullptr;
-    _af = 0;
 }
 
 SensorNetwork::~SensorNetwork()
@@ -941,7 +940,6 @@ int SensorNetwork::openV4(string *ipAddress, uint16_t multiPortNo, uint16_t uniP
     int rc = -1;
     int sock = 0;
     errno = 0;
-    _af = AF_INET;
 
     if (uniPortNo == 0 || multiPortNo == 0)
     {

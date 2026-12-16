@@ -150,7 +150,6 @@ private:
     Connections *_conns;
     sockaddr_in _serverAddr4;
     sockaddr_in6 _serverAddr6;
-    int _af;
 };
 
 }

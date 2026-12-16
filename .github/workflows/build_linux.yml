@@ -31,3 +31,44 @@ jobs:
         run: |
           cd build.paho
           cpack --verbose
+
+  build-dtls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build both OpenSSL DTLS gateways
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev
+          cmake -S . -B build -DSENSORNET=dtls
+          cmake --build build --target MQTT-SNGateway MQTT-SN2Gateway -j 2
+
+  wolfssl-dtls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: wolfSSL/wolfssl
+          ref: 3c5eead44904df64e6a5a1f4ebdce377d35a849a  # v5.9.4-stable
+          path: wolfssl
+      - name: Install build and loopback dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool libssl-dev mosquitto
+      - name: Build wolfSSL
+        working-directory: wolfssl
+        run: |
+          ./autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/wolf" --enable-all --disable-rpk \
+            --enable-dtls --enable-dtls13 --enable-dtls-frag-ch --enable-dtls-mtu \
+            --enable-experimental --enable-mlkem=all,512,768,1024 \
+            --enable-pqc-hybrids --enable-tls-mlkem-standalone --disable-examples
+          make -j 2
+          make install
+      - name: Check both protocol versions through Mosquitto
+        run: |
+          cmake -S . -B build -DSENSORNET=dtls -DSSL_LIB=wolfssl -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/wolf"
+          cmake --build build --target MQTT-SNGateway MQTT-SN2Gateway dtls-connect -j 2
+          tests/dtls-smoke.sh build

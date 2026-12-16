@@ -41,6 +41,11 @@ for version in 1 2; do
     name=MQTTSNGateway
     binary=MQTT-SNGateway
     if [[ $version == 2 ]]; then name=MQTTSN2Gateway; binary=MQTT-SN2Gateway; fi
+    # Invalid configuration must abort before a client can negotiate a fallback.
+    badlog="invalid$version.log"
+    MQTTSN_DTLS_GROUPS=invalid-group timeout -k 1 4 "$root/$name/bin/$binary" \
+        -f "$tmp/gateway.conf" >"$badlog" 2>&1 || true
+    grep -Fq 'Invalid or unavailable wolfSSL named groups' "$badlog"
     MQTTSN_DTLS_BIND=127.0.0.1 MQTTSN_DTLS_TRACE=1 MQTTSN_DTLS_GROUPS="$group" \
         "$root/$name/bin/$binary" -f "$tmp/gateway.conf" >"gateway$version.log" 2>&1 &
     gateway=$!
