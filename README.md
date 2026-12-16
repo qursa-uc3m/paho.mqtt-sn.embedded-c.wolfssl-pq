@@ -11,7 +11,7 @@ Choose the gateway to match the client's wire format. wolfMQTT 2.2.0 speaks MQTT
 
 ## Build and test on Linux
 
-Install a C++ compiler, CMake, Git, Autotools, libtool, OpenSSL development headers, the OpenSSL command-line tools and Mosquitto. The following profile uses upstream wolfSSL 5.9.4 and requires no liboqs installation.
+Install a C++ compiler, CMake, Git, Autotools, libtool, OpenSSL development headers, the OpenSSL command-line tools and Mosquitto 2.x. The following profile uses upstream wolfSSL 5.9.4 and requires no liboqs installation.
 
 ```bash
 git clone --branch v5.9.4-stable --depth 1 https://github.com/wolfSSL/wolfssl.git wolfssl

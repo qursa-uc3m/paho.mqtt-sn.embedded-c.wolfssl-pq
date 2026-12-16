@@ -30,8 +30,9 @@ cd "$tmp"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 1 \
     -keyout key.pem -out cert.pem 2>cert.log
-printf 'listener 31883 127.0.0.1\nallow_anonymous true\n' > broker.conf
-mosquitto -c broker.conf -v >broker.log 2>&1 &
+# Mosquitto 2.x without a config file uses local-only mode. This also
+# works on hosts that restrict which configuration files the broker can read.
+mosquitto -p 31883 -v >broker.log 2>&1 &
 broker=$!
 sed -e 's/^BrokerName=.*/BrokerName=127.0.0.1/' -e 's/^BrokerPortNo=.*/BrokerPortNo=31883/' \
     -e 's/^GatewayPortNo=.*/GatewayPortNo=31000/' -e 's/^MulticastPortNo=.*/MulticastPortNo=31884/' \
@@ -50,7 +51,8 @@ for version in 1 2; do
         "$root/$name/bin/$binary" -f "$tmp/gateway.conf" >"gateway$version.log" 2>&1 &
     gateway=$!
     sleep 1
-    kill -0 "$broker" "$gateway"
+    kill -0 "$broker"
+    kill -0 "$gateway"
     timeout 12 "$build/dtls-connect" "$version" 31000 cert.pem "$group" "$expected"
     grep -Fq "group=$expected " "gateway$version.log"
     stop "$gateway"
