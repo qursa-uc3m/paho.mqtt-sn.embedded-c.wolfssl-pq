@@ -25,6 +25,7 @@
 #define MQTTSNGATEWAY_H_
 
 #include <MQTTSNGWAdapterManager.h>
+#include "../../shared/BrokerWakeup.h"
 #include "MQTTSNGWProcess.h"
 #include "MQTTSNPacket.h"
 #include "MQTTSNGWClient.h"
@@ -203,6 +204,7 @@ public:
     EventQue* getPacketEventQue(void);
     EventQue* getClientSendQue(void);
     EventQue* getBrokerSendQue(void);
+    const BrokerWakeup& brokerWakeup() const { return _brokerWake; }
     ClientList* getClientList(void);
     SensorNetwork* getSensorNetwork(void);
     LightIndicator* getLightIndicator(void);
@@ -217,6 +219,7 @@ public:
     void requestSensorNetSubTask(void);
 
 private:
+    BrokerWakeup _brokerWake;
     GatewayParams _params;
 	ClientList* _clientList;
     EventQue _packetEventQue;

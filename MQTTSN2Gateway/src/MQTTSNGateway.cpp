@@ -156,6 +156,8 @@ void Gateway::initialize(int argc, char** argv)
     theGateway = this;
 
     MultiTaskProcess::initialize(argc, argv);
+    _brokerWake.initialize();
+    fprintf(stderr, "Broker wakeup %s\n", _brokerWake.descriptor() < 0 ? "poll" : "eventfd");
     resetRingBuffer();
 
     _params.configDir = *getConfigDirName();

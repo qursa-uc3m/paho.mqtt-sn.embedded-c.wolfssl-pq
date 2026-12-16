@@ -66,7 +66,7 @@ void BrokerRecvTask::run(void)
     int rc;
     Event* ev = nullptr;
     fd_set rset;
-    fd_set wset;
+    const BrokerWakeup& wake = _gateway->brokerWakeup();
 
     while (true)
     {
@@ -79,8 +79,10 @@ void BrokerRecvTask::run(void)
         timeout.tv_sec = 0;
         timeout.tv_usec = 500000;    // 500 msec
         FD_ZERO(&rset);
-        FD_ZERO(&wset);
-        int maxSock = 0;
+
+        int maxSock = wake.descriptor();
+        if (maxSock >= 0)
+            FD_SET(maxSock, &rset);
         int sockfd = 0;
 
         /* Prepare sockets list to read */
@@ -91,8 +93,10 @@ void BrokerRecvTask::run(void)
             if (client->getNetwork()->isValid())
             {
                 sockfd = client->getNetwork()->getSock();
-                FD_SET(sockfd, &rset);
-                FD_SET(sockfd, &wset);
+                if (sockfd >= FD_SETSIZE)
+                    throw Exception("Broker descriptor exceeds select capacity", 0);
+                if (sockfd >= 0)
+                    FD_SET(sockfd, &rset);
                 if (sockfd > maxSock)
                 {
                     maxSock = sockfd;
@@ -101,7 +105,7 @@ void BrokerRecvTask::run(void)
             client = client->getNextClient();
         }
 
-        if (maxSock == 0)
+        if (maxSock < 0)
         {
             /* No broker connections open yet; poll frequently so a newly
              * connecting client's CONNACK isn't held up behind this sleep. */
@@ -112,7 +116,7 @@ void BrokerRecvTask::run(void)
             /* Check sockets is ready to read */
             int activity = select(maxSock + 1, &rset, 0, 0, &timeout);
 
-            if (activity > 0)
+            if (activity > 0 && !wake.changed(rset))
             {
                 client = _gateway->getClientList()->getClient(0);
 
@@ -122,7 +126,7 @@ void BrokerRecvTask::run(void)
                     if (client->getNetwork()->isValid())
                     {
                         int sockfd = client->getNetwork()->getSock();
-                        if (FD_ISSET(sockfd, &rset))
+                        if (sockfd >= 0 && sockfd < FD_SETSIZE && FD_ISSET(sockfd, &rset))
                         {
                             packet = new MQTTGWPacket();
                             rc = 0;

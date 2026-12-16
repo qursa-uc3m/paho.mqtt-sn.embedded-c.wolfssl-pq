@@ -94,9 +94,11 @@ void BrokerSendTask::run()
             if (packet->getType() == CONNECT && client->getNetwork()->isValid())
             {
                 client->getNetwork()->close();
+                _gateway->brokerWakeup().notify();
             }
 
-            if (!client->getNetwork()->isValid())
+            const bool newSocket = !client->getNetwork()->isValid();
+            if (newSocket)
             {
                 /* connect to the broker and send a packet */
 
@@ -118,6 +120,7 @@ void BrokerSendTask::run()
                     ERRMSG_HEADER, client->getClientId(), errno, strerror(errno), ERRMSG_FOOTER);
                     delete ev;
                     client->getNetwork()->close();
+                    _gateway->brokerWakeup().notify();
                     continue;
                 }
             }
@@ -133,8 +136,11 @@ void BrokerSendTask::run()
                 else if (packet->getType() == DISCONNECT)
                 {
                     client->getNetwork()->close();
+                    _gateway->brokerWakeup().notify();
                     client->disconnected();
                 }
+                if (newSocket)
+                    _gateway->brokerWakeup().notify();
                 log(client, packet);
             }
             else
@@ -144,6 +150,7 @@ void BrokerSendTask::run()
                 if ( errno != EBADF)
                 {
                     client->getNetwork()->close();
+                    _gateway->brokerWakeup().notify();
                 }
 
                 /* Disconnect the client */
